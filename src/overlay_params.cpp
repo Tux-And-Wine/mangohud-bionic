@@ -1231,6 +1231,15 @@ parse_overlay_config(struct overlay_params *params,
       config_cv.notify_one();
    }
 
+   /* 安卓 HUD 与 MangoHud 自身 HUD 的独立性（见 src/winfusion_hud.h）。
+    *
+    * 层由「MANGOHUD=1 或 WINFUSION_HUD=1 任一」加载；当这轮是因为 WINFUSION_HUD
+    * 进来、而 MANGOHUD 没开时，MangoHud 自己那个游戏窗口里的 HUD 必须关掉 ——
+    * 用户只开了安卓 HUD，游戏窗口里不该凭空多出一个 HUD。节点（winfusion_hud.c）
+    * 自己只看 WINFUSION_HUD，与这里的 no_display 无关，采集照常。 */
+   if (getenv("WINFUSION_HUD") && !getenv("MANGOHUD"))
+      params->no_display = true;
+
    auto snapshot = std::make_shared<overlay_params>(*params);
    std::atomic_store_explicit(&g_params, std::move(snapshot), std::memory_order_release);
 

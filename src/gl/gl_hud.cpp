@@ -19,6 +19,8 @@
 
 #include <glad/glad.h>
 
+#include "../winfusion_hud.h"
+
 
 #define GLX_RENDERER_VENDOR_ID_MESA                      0x8183
 #define GLX_RENDERER_DEVICE_ID_MESA                      0x8184
@@ -68,12 +70,25 @@ overlay_params params {};
 static std::unique_ptr<notify_thread, std::function<void(notify_thread *)>>
     stop_it(&notifier, [](notify_thread *n){ stop_notifier(*n); });
 
+int GetGLStatsEngine()
+{
+    return (int)sw_stats.engine;
+}
+
+const char *GetGLStatsGpuName()
+{
+    return sw_stats.gpuName.c_str();
+}
+
 void imgui_init()
 {
     if (cfg_inited)
         return;
 
     init_spdlog();
+    /* 安卓 HUD 节点：放在黑名单判断之前，与 Vulkan 侧（vulkan.cpp 的
+     * overlay_CreateInstance）一致 —— 节点自己只看 WINFUSION_HUD，没设就不干活。 */
+    winfusion_hud_init();
     if (is_blacklisted())
         return;
 
@@ -205,6 +220,13 @@ void imgui_render(gl_context *ctx, unsigned int width, unsigned int height)
 {
     //SPDLOG_DEBUG("imgui_ctx {}", (void *)state.imgui_ctx);
     if (!imgui_contexts.imgui)
+        return;
+
+    /* 与 Vulkan 侧 compute_swapchain_display 的 no_display 门控对齐：
+     * 只开了安卓 HUD（WINFUSION_HUD）而 MANGOHUD 没开时，MangoHud 自己的
+     * HUD 不许画到游戏窗口里。update_hud_info 在 overlay.cpp 里同样被 no_display
+     * 挡着，但 render 这段是 GL 侧独有的，必须在这里补一道。 */
+    if (get_params()->no_display)
         return;
 
     static int control_client = -1;

@@ -16,6 +16,7 @@
 #include "wayland_hook.h"
 #endif
 #include "../fps_limiter.h"
+#include "../winfusion_hud.h"
 
 using namespace MangoHud::GL;
 
@@ -144,12 +145,29 @@ EXPORT_C_(unsigned int) eglDestroyContext(void* dpy, void* ctx)
     return pfn_eglDestroyContext(dpy, ctx);
 }
 
+/* 安卓 HUD 的上报点。与 GLX / Vulkan 同理：放在 MangoHud 自己的绘制与黑名单之外。 */
+static void report_winfusion_hud(void)
+{
+    struct winfusion_hud_frame_info info;
+
+    if (!winfusion_hud_active())
+        return;
+
+    info.engine = (unsigned int)GetGLStatsEngine();
+    info.engine_ver = 0;
+    info.application_version = 0;
+    info.gpu_name = MangoHud::GL::GetGLStatsGpuName();
+    winfusion_hud_frame(&info);
+}
+
 EXPORT_C_(unsigned int) eglSwapBuffers(void* dpy, void* surf);
 EXPORT_C_(unsigned int) eglSwapBuffers(void* dpy, void* surf)
 {
     static int (*pfn_eglSwapBuffers)(void*, void*) = nullptr;
     if (!pfn_eglSwapBuffers)
         pfn_eglSwapBuffers = reinterpret_cast<decltype(pfn_eglSwapBuffers)>(get_egl_proc_address("eglSwapBuffers"));
+
+    report_winfusion_hud();
 
     if (!is_blacklisted()) {
         static int (*pfn_eglQuerySurface)(void* dpy, void* surface, int attribute, int *value) = nullptr;

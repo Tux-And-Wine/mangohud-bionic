@@ -64,6 +64,7 @@
 #endif
 #include "imgui_utils.h"
 #include "fps_limiter.h"
+#include "winfusion_hud.h"
 
 using namespace std;
 
@@ -1545,6 +1546,22 @@ static struct overlay_draw *before_present(struct swapchain_data *swapchain_data
 {
    struct overlay_draw *draw = NULL;
 
+   /* 安卓 HUD 的上报点。
+    *
+    * 刻意放在 snapshot_swapchain_frame() 之外、绘制判断之前：snapshot 里的
+    * update_hud_info() 第一行就被 no_display 挡着，用户关掉 MangoHud 自己的
+    * HUD 时它整个不跑。本节点要独立于那个开关，所以挂在这里自己算帧时间。
+    *
+    * engine / applicationVersion 是现成的，只读不写。 */
+   if (winfusion_hud_active()) {
+      struct winfusion_hud_frame_info info;
+      info.engine = (unsigned int)swapchain_data->sw_stats.engine;
+      info.engine_ver = 0;
+      info.application_version = swapchain_data->sw_stats.applicationVersion;
+      info.gpu_name = swapchain_data->sw_stats.gpuName.c_str();
+      winfusion_hud_frame(&info);
+   }
+
    snapshot_swapchain_frame(swapchain_data);
 
    if (swapchain_data->sw_stats.n_frames > 0) {
@@ -2049,6 +2066,15 @@ static VkResult overlay_CreateInstance(
                                           fpGetInstanceProcAddr,
                                           instance_data->instance);
    instance_data_map_physical_devices(instance_data, true);
+
+   /* 安卓 HUD 节点在这里初始化，刻意放在黑名单判断之前。
+    *
+    * 黑名单是 MangoHud 自己的机制（它据此决定要不要在某个进程里画 HUD）；
+    * 安卓侧的 HUD 与它无关 —— 用户要的是「容器里任何图形程序都报一份 fps 出来」，
+    * 而不是「MangoHud 愿意的时候才报」。所以这条路径不能受 is_blacklisted() 影响。
+    *
+    * 节点自己也只看 WINFUSION_HUD，没设就整个不工作。 */
+   winfusion_hud_init();
 
    if (is_blacklisted())
       return result;

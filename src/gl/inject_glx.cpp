@@ -22,6 +22,7 @@
 #include "gl_hud.h"
 #include "../config.h"
 #include "../fps_limiter.h"
+#include "../winfusion_hud.h"
 
 using namespace MangoHud::GL;
 
@@ -216,9 +217,31 @@ static void set_swap_interval(void* dpy, void* drawable, int interval)
     }
 }
 
+/* 把当前帧报给安卓侧 HUD。
+ *
+ * 引擎名沿用 MangoHud 那边的判定结果（gl_hud 里根据是否加载了 wined3d / togl 得出
+ * ZINK / WINED3D / OPENGL），没有就报 UNKNOWN —— 宁可少一项，也不要在这里猜。 */
+static void report_winfusion_hud(void)
+{
+    struct winfusion_hud_frame_info info;
+
+    if (!winfusion_hud_active())
+        return;
+
+    info.engine = (unsigned int)MangoHud::GL::GetGLStatsEngine();
+    info.engine_ver = 0;
+    info.application_version = 0;
+    info.gpu_name = MangoHud::GL::GetGLStatsGpuName();
+    winfusion_hud_frame(&info);
+}
+
 EXPORT_C_(void) glXSwapBuffers(void* dpy, void* drawable) {
     glx.Load();
     SPDLOG_TRACE("{}: {}", __func__, drawable);
+
+    /* 安卓 HUD 的上报点。与 Vulkan 侧同理：挂在 MangoHud 自己的绘制与黑名单之外，
+     * 本节点独立于那些开关。 */
+    report_winfusion_hud();
 
     do_imgui_swap(dpy, drawable);
     set_swap_interval(dpy, drawable, -2);
@@ -237,6 +260,10 @@ EXPORT_C_(int64_t) glXSwapBuffersMscOML(void* dpy, void* drawable, int64_t targe
     SPDLOG_DEBUG("{}: {}, {}, {}, {}", __func__, drawable, target_msc, divisor, remainder);
     if (!glx.SwapBuffersMscOML)
         return -1;
+
+    /* 只走 Msc 路径的程序（有些引擎会用 glXSwapBuffersMscOML 做精确呈现时刻）
+     * 也要能报帧，否则安卓侧对这种程序永远没数据。 */
+    report_winfusion_hud();
 
     do_imgui_swap(dpy, drawable);
     set_swap_interval(dpy, drawable, -2);
