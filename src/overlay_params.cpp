@@ -1233,11 +1233,18 @@ parse_overlay_config(struct overlay_params *params,
 
    /* 安卓 HUD 与 MangoHud 自身 HUD 的独立性（见 src/winfusion_hud.h）。
     *
-    * 层由「MANGOHUD=1 或 WINFUSION_HUD=1 任一」加载；当这轮是因为 WINFUSION_HUD
-    * 进来、而 MANGOHUD 没开时，MangoHud 自己那个游戏窗口里的 HUD 必须关掉 ——
-    * 用户只开了安卓 HUD，游戏窗口里不该凭空多出一个 HUD。节点（winfusion_hud.c）
-    * 自己只看 WINFUSION_HUD，与这里的 no_display 无关，采集照常。 */
-   if (getenv("WINFUSION_HUD") && !getenv("MANGOHUD"))
+    * 层是否加载由 rootfs 的 Vulkan loader 与层清单决定，这里不假设 WINFUSION_HUD
+    * 能触发层。当层已经加载、而 MANGOHUD 没开时，MangoHud 自己那个游戏窗口里的 HUD
+    * 必须关掉 —— 用户只开了安卓 HUD，游戏窗口里不该凭空多出一个 HUD。节点
+    * （winfusion_hud.c）自己只看 WINFUSION_HUD，与这里的 no_display 无关，采集照常。
+    *
+    * 按值判断而不是按存在判断：MANGOHUD=0 在环境变量预设里是明确的"关"，
+    * 如果按存在判断，层被别的组件强制加载时会把 0 当成开。 */
+   auto env_enabled = [](const char *name) {
+      const char *value = getenv(name);
+      return value && value[0] && strcmp(value, "0") != 0;
+   };
+   if (env_enabled("WINFUSION_HUD") && !env_enabled("MANGOHUD"))
       params->no_display = true;
 
    auto snapshot = std::make_shared<overlay_params>(*params);

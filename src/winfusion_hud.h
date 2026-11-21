@@ -8,14 +8,17 @@
  * MANGOHUD、不看 no_display、不碰黑名单 —— 那些都是 MangoHud 自己的事。
  *
  * 通道：复用 winfusionhelper.exe 用的那块 helper.shm。安卓侧宿主建文件、这里只
- * 打开，路径由 WINFUSION_HELPER_SHM 环境变量给出（与 WINFUSION_NET_SHM 同一做法：
- * 容器里的 unix 侧没有 C: 盘符映射，只能拿宿主绝对路径）。
+ * 打开，路径由 WINFUSION_HUD_SHM 环境变量给出（与 WINFUSION_NET_SHM 同一做法：
+ * 容器里的 unix 侧没有 C: 盘符映射，只能拿宿主绝对路径）。变量名单独带 HUD，
+ * 不占用 Wine 侧 helper 自己的命名。
  *
- * 开关：WINFUSION_HUD。设了节点才初始化（连文件都不打开）。
+ * 开关：WINFUSION_HUD=1。按值判断，空串或 0 视为关（与 MANGOHUD=0 的语义
+ * 对齐）；关着时节点连文件都不打开。
  *
- * 层的加载不靠本开关：安卓 HUD 开时，宿主用 VK_INSTANCE_LAYERS 按层名强制加载
- * （rootfs 里的 loader 是旧版，enable_environment 只认一个键，并列两个变量只读到
- * MANGOHUD，所以不能靠它触发）。MangoHud 自己的 HUD 走它自己的 MANGOHUD=1。
+ * 层的加载不由本节点控制：rootfs 里的标准 Vulkan loader 按
+ * usr/share/vulkan/implicit_layer.d 下的清单处理。宿主不再下发
+ * VK_INSTANCE_LAYERS / VK_LAYER_PATH，避免把整条层链写死成 MangoHud、
+ * 挤掉其他 layer 插件；MangoHud 自己的 HUD 仍走它的 MANGOHUD=1。
  *
  * 本节点只认 WINFUSION_HUD —— 用户只想开安卓 HUD 时，层进来只干采集的活（绘制被
  * overlay_params.cpp 强制 no_display 关掉）；只想开 MangoHud 时，节点什么都不做。

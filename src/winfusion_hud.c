@@ -50,6 +50,14 @@ static int            hud_inited;
 static inline uint32_t *u32_at( unsigned int off ) { return (uint32_t *)(hud_view + off); }
 static inline float    *f32_at( unsigned int off ) { return (float *)(hud_view + off); }
 
+/* 环境变量按值判断：空串和 "0" 都算关。宿主固定下发 "1"，这里只是让手工
+ * 调成 WINFUSION_HUD=0 时能和 MANGOHUD=0 保持同一种语义。 */
+static int env_enabled( const char *name )
+{
+    const char *value = getenv( name );
+    return value && value[0] && strcmp( value, "0" ) != 0;
+}
+
 
 void winfusion_hud_init( void )
 {
@@ -59,17 +67,17 @@ void winfusion_hud_init( void )
     if (hud_inited) return;
     hud_inited = 1;
 
-    /* 开关与 MangoHud 自己的 HUD 无关：层由「MANGOHUD=1 或 WINFUSION_HUD=1 任一」
-     * 启用（见 mangohud.json.in），节点只认 WINFUSION_HUD。这个开关只决定「安卓 HUD
-     * 要不要工作」，永远不把 MANGOHUD 拉进来 —— 用户只想开安卓 HUD 时，游戏窗口里
-     * 不会因此出现 MangoHud 自己的 HUD；反之亦然。 */
-    if (!getenv( "WINFUSION_HUD" ))
+    /* 开关与 MangoHud 自己的 HUD 无关：层是否加载由 rootfs 的 Vulkan loader 与层
+     * 清单决定，节点只认 WINFUSION_HUD。这个开关只决定「安卓 HUD 要不要工作」，
+     * 永远不把 MANGOHUD 拉进来 —— 用户只想开安卓 HUD 时，游戏窗口里不会因此
+     * 出现 MangoHud 自己的 HUD；反之亦然。 */
+    if (!env_enabled( "WINFUSION_HUD" ))
         return;
 
-    path = getenv( "WINFUSION_HELPER_SHM" );
+    path = getenv( "WINFUSION_HUD_SHM" );
     if (!path || !path[0])
     {
-        fprintf( stderr, "[wf-hud] WINFUSION_HUD=1 but no WINFUSION_HELPER_SHM, node disabled\n" );
+        fprintf( stderr, "[wf-hud] WINFUSION_HUD=1 but no WINFUSION_HUD_SHM, node disabled\n" );
         return;
     }
     fprintf( stderr, "[wf-hud] shm path: %s\n", path );
@@ -133,13 +141,6 @@ void winfusion_hud_frame( const struct winfusion_hud_frame_info *info )
         return;
 
     now = os_time_get_nano();
-
-    /* 每 300 次打一行：确认这条路径真的在被调用，同时不刷屏。 */
-    {
-        static unsigned long frame_calls;
-        if (++frame_calls % 300 == 1)
-            fprintf( stderr, "[wf-hud] frame call #%lu\n", frame_calls );
-    }
 
     /* 采样窗口：窗口内只数帧，满 1 秒才发布一次平均值。
      *
