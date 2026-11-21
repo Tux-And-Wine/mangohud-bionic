@@ -109,8 +109,17 @@ GPUS::GPUS(const overlay_params* early_params) {
         }
     }
 
-    // 注入 Adreno GPU（如果 drm 没有检测到任何 GPU）
-    {
+    /* Adreno 的 KGSL 接口不是每台设备都有。只有 /sys/class/kgsl/kgsl-3d0 存在时
+     * 才注入；否则普通 DRM 设备上会多出一个并不存在的 Adreno 条目。 */
+    bool has_kgsl = false;
+    try {
+        has_kgsl = fs::exists("/sys/class/kgsl/kgsl-3d0");
+    } catch (const std::exception& ex) {
+        SPDLOG_DEBUG("Failed to check KGSL: {}", ex.what());
+    }
+
+    // 注入 Adreno GPU（如果 drm 没有检测到骁龙 GPU）
+    if (has_kgsl) {
         bool already_added = false;
         for (auto& g : available_gpus) {
             if (g->driver == "adreno" || g->driver == "freedreno" || 
@@ -122,7 +131,8 @@ GPUS::GPUS(const overlay_params* early_params) {
 
         if (!already_added) {
             auto adreno = std::make_shared<GPU>("Adreno", 0x5143, 0, "0000:00:00.0", "adreno");
-            
+            adreno->adreno_monitor = true;
+
             if (total_active == 0) {
                 adreno->is_active = true;
                 total_active++;
@@ -161,9 +171,7 @@ GPUS::GPUS(const overlay_params* early_params) {
                                 use_gpubusy = true;
                         }
 
-                        // load 流无法打开 → 标记 N/A（仅初始化时）
-                        if (!load_stream.is_open())
-                            gpu->metrics.load = -1;
+                        /* load 流打不开时 adreno_load 保持初值 -1（N/A），不需要额外赋值。 */
 
                         // 温度
                         temp_stream.open("/sys/class/kgsl/kgsl-3d0/temp");
@@ -230,13 +238,13 @@ GPUS::GPUS(const overlay_params* early_params) {
                                     int val = (int)((float)used / total * 100);
                                     if (val > 100) val = 100;
                                     if (val < 0) val = 0;
-                                    gpu->metrics.load = val;
+                                    gpu->adreno_load.store(val, std::memory_order_relaxed);
                                 }
                             } else {
                                 try {
                                     int val = std::stoi(line);
                                     if (val >= 0 && val <= 100)
-                                        gpu->metrics.load = val;
+                                        gpu->adreno_load.store(val, std::memory_order_relaxed);
                                 } catch (...) {}
                             }
                         }
@@ -252,7 +260,7 @@ GPUS::GPUS(const overlay_params* early_params) {
                             try {
                                 int temp = std::stoi(temp_str);
                                 if (temp > 1000) temp /= 1000;
-                                gpu->metrics.temp = temp;
+                                gpu->adreno_temp.store(temp, std::memory_order_relaxed);
                             } catch (...) {}
                         }
                     } else if (thermal_zone >= 0) {
@@ -263,7 +271,7 @@ GPUS::GPUS(const overlay_params* early_params) {
                             try {
                                 int temp = std::stoi(temp_str);
                                 if (temp > 1000) temp /= 1000;
-                                gpu->metrics.temp = temp;
+                                gpu->adreno_temp.store(temp, std::memory_order_relaxed);
                             } catch (...) {}
                         }
                     }
@@ -278,7 +286,7 @@ GPUS::GPUS(const overlay_params* early_params) {
                                 double freq = std::stod(freq_str);
                                 if (freq > 1e7) freq /= 1e6;      // Hz -> MHz
                                 else if (freq > 1e4) freq /= 1e3; // KHz -> MHz
-                                gpu->metrics.CoreClock = (int)freq;
+                                gpu->adreno_clock.store((int)freq, std::memory_order_relaxed);
                             } catch (...) {}
                         }
                     }

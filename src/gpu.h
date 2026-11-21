@@ -30,6 +30,15 @@ class GPU {
         uint32_t device_id = 0;
         const std::string driver;
 
+        /* 注入的 Adreno GPU 由后台线程采 sysfs，采集结果先落在这几个原子上，
+         * 再由 get_metrics() 在 HUD 线程上拷进 metrics。这样 metrics 仍然只有
+         * 一条线程写，避免后台线程和 HUD 线程直接读写同一个 gpu_metrics。
+         * load 初值 -1 表示"还没读到"，HUD 据此显示 N/A；0 是合法的空闲值。 */
+        std::atomic<int> adreno_load {-1};
+        std::atomic<int> adreno_temp {0};
+        std::atomic<int> adreno_clock {0};
+        bool adreno_monitor = false;
+
         GPU(
             std::string drm_node, uint32_t vendor_id, uint32_t device_id, const char* pci_dev,
             std::string driver
@@ -59,6 +68,12 @@ class GPU {
 
             if (fdinfo)
                 this->metrics = fdinfo->copy_metrics();
+
+            if (adreno_monitor) {
+                this->metrics.load = adreno_load.load(std::memory_order_relaxed);
+                this->metrics.temp = adreno_temp.load(std::memory_order_relaxed);
+                this->metrics.CoreClock = adreno_clock.load(std::memory_order_relaxed);
+            }
 
             return metrics;
         };

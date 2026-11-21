@@ -116,6 +116,8 @@ private:
         std::vector<std::ifstream> &throttle_reason_streams);
 
     std::map<std::string, std::ifstream> kgsl_streams;
+    /** 上一次成功读到的 KGSL 负载。-1 表示从未读到，HUD 据此显示 N/A。 */
+    int last_kgsl_load = -1;
     void init_kgsl();
     int get_kgsl_load();
     int get_kgsl_temp();

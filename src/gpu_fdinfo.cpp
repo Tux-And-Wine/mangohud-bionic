@@ -763,7 +763,8 @@ int GPU_fdinfo::get_kgsl_load() {
 
         if (!usage_str.empty()) {
             try {
-                return std::stoi(usage_str);
+                last_kgsl_load = std::stoi(usage_str);
+                return last_kgsl_load;
             } catch (...) {
                 // 解析失败，继续尝试其他方法
             }
@@ -783,15 +784,18 @@ int GPU_fdinfo::get_kgsl_load() {
             double busy_time = 0, total_time = 0;
             if (iss >> busy_time >> total_time) {
                 if (total_time > 0) {
-                    return static_cast<int>(busy_time / total_time * 100.0);
+                    last_kgsl_load = static_cast<int>(busy_time / total_time * 100.0);
                 } else {
-                    return 0; // GPU 空闲
+                    last_kgsl_load = 0; // GPU 空闲
                 }
+                return last_kgsl_load;
             }
         }
     }
 
-    return 0;
+    /* 两个文件都读不到时返回上一次的有效值；从未读到过返回 -1，让 HUD 显示
+     * N/A，而不是把"不可用"伪装成 0% 占用。 */
+    return last_kgsl_load;
 }
 
 int GPU_fdinfo::get_kgsl_temp() {
