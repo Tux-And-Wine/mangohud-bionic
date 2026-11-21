@@ -180,8 +180,19 @@ endif
 link_args = cc.get_supported_link_arguments(['-Wl,-Bsymbolic-functions', '-Wl,-z,relro', '-Wl,--exclude-libs,ALL', '-lGL', '-static-libstdc++'])
 # meson fails to check version-script so just force add
 is_android = cc.get_define('__ANDROID__') != ''
-version_script = is_android ? 'mangohud.bionic.version' : 'mangohud.version'
-link_args += '-Wl,--version-script,@0@'.format(join_paths(meson.current_source_dir(), version_script))
+# Vulkan 层与 OpenGL 包装库的导出符号不同：lld 对版本脚本里显式列出、但该 so
+# 里没有定义的符号会直接报错，不能共用同一份 bionic 脚本。
+if is_android
+  layer_version_script = 'mangohud.bionic.version'
+  opengl_version_script = 'mangohud.bionic.opengl.version'
+else
+  layer_version_script = 'mangohud.version'
+  opengl_version_script = 'mangohud.version'
+endif
+layer_link_args = link_args
+layer_link_args += '-Wl,--version-script,@0@'.format(join_paths(meson.current_source_dir(), layer_version_script))
+opengl_link_args = link_args
+opengl_link_args += '-Wl,--version-script,@0@'.format(join_paths(meson.current_source_dir(), opengl_version_script))
 
 mangohud_static_lib = static_library(
   'MangoHud',
@@ -225,11 +236,14 @@ mangohud_shared_lib = shared_library(
   'MangoHud',
   objects: mangohud_static_lib.extract_all_objects(),
   link_with: mangohud_static_lib,
-  link_args : link_args,
+  link_args : layer_link_args,
   install_dir : libdir_mangohud,
   install: true
 )
 
+# 输出名/soname 固定为 libMangoHud_opengl.so，部署到 bionic rootfs 时不要改名。
+# 安卓 /system/lib64/libEGL.so 的 soname 就是 libEGL.so，撞名会被 linker 按
+# soname 去重，Wine 的 EGL 和这里的 OpenGL 入口会互相顶掉。
 mangohud_opengl_shared_lib = shared_library(
   'MangoHud_opengl',
   mangohud_version,
@@ -258,7 +272,7 @@ mangohud_opengl_shared_lib = shared_library(
     windows_deps,
     implot_dep],
   include_directories : [inc_common],
-  link_args : link_args,
+  link_args : opengl_link_args,
   link_with: mangohud_static_lib,
   install_dir : libdir_mangohud,
   install: true
@@ -298,7 +312,7 @@ if get_option('mangoapp')
     include_directories : [inc_common],
     install_tag : 'mangoapp',
     link_with: mangohud_static_lib,
-    link_args : link_args,
+    link_args : layer_link_args,
     install : true
   )
 endif
@@ -312,6 +326,8 @@ mangoapp = executable(
 )
 endif
 if is_unixy
+  # shim 预加载后按自身路径加载同目录的 libMangoHud_opengl.so；两者都保持
+  # 各自的名字，避免和系统 libEGL.so 的 soname 冲突。
   mangohud_shim = shared_library(
     'MangoHud_shim',
     files(

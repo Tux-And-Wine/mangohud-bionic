@@ -41,6 +41,27 @@ static void* get_egl_proc_address(const char* name) {
     void *func = nullptr;
     static void *(*pfn_eglGetProcAddress)(const char*) = nullptr;
 
+#if defined(__ANDROID__)
+    /* bionic 的系统 EGL 是 libEGL.so（soname 也是 libEGL.so），Mesa 的是
+     * libEGL.so.1。这里优先按 soname 找已经加载的那个（RTLD_NOLOAD），绝不主动
+     * 再拉一份 EGL 进进程：两个不同 soname 的 EGL 同时存在时，surface 由一个库
+     * 创建、swap 由另一个库执行，OpenGL 就会报废。
+     *
+     * eglSwapBuffers 能被调到，说明程序一定已经加载过 EGL。NOLOAD 落空时
+     * 走后面的 elfhacks / RTLD_NEXT 兜底，但绝不主动 dlopen 一份新的 EGL。 */
+    if (!pfn_eglGetProcAddress)
+    {
+        const char *egl_names[] = { "libEGL.so", "libEGL.so.1", nullptr };
+
+        for (int i = 0; egl_names[i] && !pfn_eglGetProcAddress; i++)
+        {
+            void *handle = real_dlopen(egl_names[i], RTLD_LAZY | RTLD_NOLOAD);
+            if (handle)
+                pfn_eglGetProcAddress = reinterpret_cast<decltype(pfn_eglGetProcAddress)>(
+                    real_dlsym(handle, "eglGetProcAddress"));
+        }
+    }
+#else
     const char* egl_simple_load_env = getenv("MANGOHUD_EGL_SIMPLE_LOAD");
     const bool enable_egl_simple_load = egl_simple_load_env ? egl_simple_load_env[0] == '1' : false;
 
@@ -51,8 +72,10 @@ static void* get_egl_proc_address(const char* name) {
         if (handle)
             pfn_eglGetProcAddress = reinterpret_cast<decltype(pfn_eglGetProcAddress)>(real_dlsym(handle, "eglGetProcAddress"));
     }
+#endif
 
     const char *libs[] = {
+        "*libEGL.so",
         "*libEGL.so.*",
         "*libEGL_mesa.so.*",
         "*libEGL_nvidia.so.*"
@@ -149,6 +172,10 @@ EXPORT_C_(unsigned int) eglDestroyContext(void* dpy, void* ctx)
 static void report_winfusion_hud(void)
 {
     struct winfusion_hud_frame_info info;
+
+    /* 主动初始化一次：GL 路径的 imgui_init() 在黑名单程序里根本不会跑，但安卓
+     * HUD 的采集不该被 MangoHud 自己的黑名单挡住。init 幂等，重复调用无开销。 */
+    winfusion_hud_init();
 
     if (!winfusion_hud_active())
         return;

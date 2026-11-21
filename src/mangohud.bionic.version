@@ -1,4 +1,9 @@
-# in base
+# Vulkan 层（libMangoHud.so）的导出表。
+#
+# 这里只能列该 so 里确实存在的符号：lld 遇到显式列出但未定义的符号会直接
+# 报 "version script assignment ... symbol not defined"。OpenGL 的 egl* /
+# mangohud_find_egl_ptr 在 libMangoHud_opengl.so 里，见
+# mangohud.bionic.opengl.version；shim 不套版本脚本，自己完整导出。
 {
   global:
     overlay_GetInstanceProcAddr;

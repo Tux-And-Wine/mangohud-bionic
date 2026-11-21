@@ -1,5 +1,6 @@
 #include <dlfcn.h>
 #include <errno.h>
+#include <limits.h>
 #include <link.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -11,6 +12,14 @@
 
 #ifndef RTLD_DEEPBIND
 #define RTLD_DEEPBIND 0
+#endif
+
+/* bionic 对 RTLD_DEEPBIND 的支持不可靠，Android 上只用 RTLD_LOCAL：
+ * Mangohud 自己已经把 EGL 符号通过包装函数暴露出来，不需要 deep bind。 */
+#if defined(__ANDROID__)
+#define MANGOHUD_DLOPEN_FLAGS (RTLD_NOW | RTLD_LOCAL)
+#else
+#define MANGOHUD_DLOPEN_FLAGS (RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND)
 #endif
 
 static void* handle = NULL;
@@ -67,11 +76,51 @@ static bool load_adjacent_opengl_lib(void)
         return false;
     }
 
-    handle = dlopen(lib, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+    handle = dlopen(lib, MANGOHUD_DLOPEN_FLAGS);
 
     if (handle == NULL)
     {
         fprintf(stderr, "shim: Failed to load from \"%s\": %s\n", lib, dlerror());
+        return false;
+    }
+
+    return true;
+}
+#elif defined(__ANDROID__)
+/* bionic 没有 dladdr1()，也不能依赖 ${ORIGIN} 的展开规则。用 dladdr() 拿到
+ * shim 自己的路径，再拼出同目录的 libMangoHud_opengl.so。
+ * 注意名字必须是 libMangoHud_opengl.so：绝不能改名成 libEGL.so，系统
+ * /system/lib64/libEGL.so 的 soname 就是 libEGL.so，撞上会被 linker 去重。 */
+static bool load_adjacent_opengl_lib_android(void)
+{
+    Dl_info info = {0};
+    char path[PATH_MAX];
+
+    if (!dladdr((const void *)&mangoHudLoaded, &info) || !info.dli_fname)
+    {
+        fprintf(stderr, "shim: Unable to find my own location\n");
+        return false;
+    }
+
+    const char *slash = strrchr(info.dli_fname, '/');
+    if (!slash)
+    {
+        fprintf(stderr, "shim: Unable to find my own location: no directory separator\n");
+        return false;
+    }
+
+    int len = snprintf(path, sizeof(path), "%.*s/libMangoHud_opengl.so",
+                       (int)(slash - info.dli_fname), info.dli_fname);
+    if (len < 0 || (size_t)len >= sizeof(path))
+    {
+        fprintf(stderr, "shim: library path too long\n");
+        return false;
+    }
+
+    handle = dlopen(path, MANGOHUD_DLOPEN_FLAGS);
+    if (handle == NULL)
+    {
+        fprintf(stderr, "shim: Failed to load from \"%s\": %s\n", path, dlerror());
         return false;
     }
 
@@ -97,7 +146,7 @@ static void loadMangoHud() {
 
         while (lib != NULL)
         {
-            handle = dlopen(lib, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+            handle = dlopen(lib, MANGOHUD_DLOPEN_FLAGS);
 
             if (handle)
             {
@@ -116,11 +165,17 @@ static void loadMangoHud() {
         mangoHudLoaded = true;
         return;
     }
+#elif defined(__ANDROID__)
+    if (load_adjacent_opengl_lib_android())
+    {
+        mangoHudLoaded = true;
+        return;
+    }
 #endif
 
     if (!mangoHudLoaded)
     {
-        handle = dlopen("${ORIGIN}/libMangoHud_opengl.so", RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+        handle = dlopen("${ORIGIN}/libMangoHud_opengl.so", MANGOHUD_DLOPEN_FLAGS);
         if (handle) mangoHudLoaded = true;
         else
         {

@@ -225,6 +225,9 @@ static void report_winfusion_hud(void)
 {
     struct winfusion_hud_frame_info info;
 
+    /* 与 EGL 路径一致：初始化不能依赖 imgui_init()，它会被黑名单挡住。 */
+    winfusion_hud_init();
+
     if (!winfusion_hud_active())
         return;
 

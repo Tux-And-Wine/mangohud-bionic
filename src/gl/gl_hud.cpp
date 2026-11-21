@@ -21,6 +21,14 @@
 
 #include "../winfusion_hud.h"
 
+#ifdef __ANDROID__
+extern "C" void* eglGetProcAddress(const char*);
+static void* gl_es_get_proc(const char* name)
+{
+    return eglGetProcAddress(name);
+}
+#endif
+
 
 #define GLX_RENDERER_VENDOR_ID_MESA                      0x8183
 #define GLX_RENDERER_DEVICE_ID_MESA                      0x8184
@@ -127,10 +135,32 @@ void imgui_create(gl_context *ctx, const gl_wsi plat)
 
     imgui_init();
 
-    if (!gladLoadGL())
-        spdlog::error("Failed to initialize OpenGL context, crash incoming");
+    /* 桌面 GL 和 GLES 都试一次。Android 上很多程序走 EGL/GLES，没有
+     * libGL.so；只试桌面 GL 会让 HUD 拿不到函数指针，后面 glGetString 直接解引用
+     * 空指针。加载失败就放弃绘制，但不影响游戏本身。 */
+    bool gl_loaded = gladLoadGL();
+#ifdef __ANDROID__
+    /* rootfs 的 Mesa 可能只装了 libEGL/libGLESv2、没有桌面 libGL；wine 的
+     * 上下文又是 EGL_OPENGL_API（桌面 GL），所以先用 eglGetProcAddress 按
+     * 桌面 GL 的函数集加载，最后才退回 GLES2。 */
+    if (!gl_loaded)
+        gl_loaded = gladLoadGLLoader((GLADloadproc)gl_es_get_proc) != 0;
+    if (!gl_loaded)
+        gl_loaded = gladLoadGLES2Loader((GLADloadproc)gl_es_get_proc) != 0;
+#endif
+    if (!gl_loaded)
+    {
+        spdlog::error("Failed to initialize OpenGL context");
+        return;
+    }
 
-    deviceName = (char*)glGetString(GL_RENDERER);
+    const GLubyte *renderer = glGetString(GL_RENDERER);
+    if (!renderer)
+    {
+        spdlog::error("glGetString(GL_RENDERER) returned NULL");
+        return;
+    }
+    deviceName = (const char*)renderer;
     // If we're running zink we want to rely on the vulkan loader for the hud instead.
     if (deviceName.find("zink") != std::string::npos)
         return;
@@ -139,7 +169,8 @@ void imgui_create(gl_context *ctx, const gl_wsi plat)
         sw_stats.version_gl.minor,
         sw_stats.version_gl.is_gles);
 
-    std::string vendor = (char*)glGetString(GL_VENDOR);
+    const GLubyte *vendor_str = glGetString(GL_VENDOR);
+    std::string vendor = vendor_str ? (const char*)vendor_str : "";
     SPDLOG_DEBUG("vendor: {}, deviceName: {}", vendor, deviceName);
     sw_stats.deviceName = deviceName;
     if (vendor.find("AMD") != std::string::npos

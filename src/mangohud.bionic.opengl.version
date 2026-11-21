@@ -1,0 +1,18 @@
+# libMangoHud_opengl.so 的导出表。
+#
+# libMangoHud_shim.so 预加载后会用 dlsym(handle, "eglSwapBuffers") 这类方式
+# 从这个 so 里取包装函数，所以 egl* 和 mangohud_find_egl_ptr 必须留在动态
+# 符号表里。Vulkan 三个入口也保留，因为它和 libMangoHud.so 共用一份静态库。
+#
+# 不列 dlsym：那个函数在 shim 里，本 so 没有定义；lld 对显式未定义符号报错。
+# glX* 用通配符：Android 默认 with_x11=disabled，没有匹配项也不会报错。
+{
+  global:
+    overlay_GetInstanceProcAddr;
+    overlay_GetDeviceProcAddr;
+    vkNegotiateLoaderLayerInterfaceVersion;
+    glX*;
+    egl*;
+    mangohud_find_egl_ptr;
+  local: *;
+};
