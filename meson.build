@@ -36,7 +36,9 @@ pre_args += '-DSPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE'
 
 # TODO: this is very incomplete
 is_unixy = false
-if ['linux', 'cygwin', 'gnu'].contains(host_machine.system())
+# android 也要走 unixy 这一套：cpu/memory/real_dlsym/elfhacks 以及 shim 都在
+# 这个分支里构建，漏掉的话 bionic 上只剩一个没有实现的 Vulkan 层。
+if ['linux', 'cygwin', 'gnu', 'android'].contains(host_machine.system())
   pre_args += '-D_GNU_SOURCE'
   pre_args += '-DHAVE_PTHREAD'
   is_unixy = true
