@@ -118,7 +118,7 @@ private:
     std::map<std::string, std::ifstream> kgsl_streams;
     /** 上一次成功读到的 KGSL 负载。-1 表示从未读到，HUD 据此显示 N/A。 */
     int last_kgsl_load = -1;
-    void init_kgsl();
+    bool init_kgsl();
     int get_kgsl_load();
     int get_kgsl_temp();
 
@@ -133,8 +133,18 @@ public:
     {
         SPDLOG_DEBUG("GPU driver is \"{}\"", module);
 
-        find_fd();
-        gather_fdinfo_data();
+        const bool is_msm = module == "msm_drm" || module == "msm_dpu";
+        if (is_msm) {
+            /* msm 只有 KGSL 这条路。读不到任何 KGSL 节点就直接结束：不建线程、
+             * 不建 hwmon 监听，之后也不会再碰这些 sysfs 文件。 */
+            if (!init_kgsl()) {
+                metrics.load = -1;   // HUD 显示 N/A，别把"读不到"伪装成 0%
+                return;
+            }
+        } else {
+            find_fd();
+            gather_fdinfo_data();
+        }
 
         if (module == "i915") {
             drm_engine_type = "drm-engine-render";
@@ -148,9 +158,7 @@ public:
         } else if (module == "msm_dpu") {
             // msm driver does not report vram usage
             drm_engine_type = "drm-engine-gpu";
-            init_kgsl();
         } else if (module == "msm_drm") {
-            init_kgsl();
         } else if (module == "panfrost") {
             drm_engine_type = "drm-engine-fragment";
             drm_memory_type = "drm-resident-memory";

@@ -653,103 +653,69 @@ float GPU_fdinfo::amdgpu_helper_get_proc_vram() {
     return get_memory_used();
 }
 
-void GPU_fdinfo::init_kgsl() {
+bool GPU_fdinfo::init_kgsl() {
     const std::string sys_path = "/sys/class/kgsl/kgsl-3d0";
 
-    try {
-        if (!fs::exists(sys_path)) {
-            SPDLOG_WARN("kgsl: {} is not found. kgsl stats will not work!", sys_path);
-            return;
+    /* 直接尝试打开候选文件，不先 fs::exists 再 open（那是两次访问）。
+     * 一个都打不开就说明这台设备/这个进程根本读不到 KGSL，不再重试也不刷警告。 */
+    auto open_first = [](std::ifstream &stream, const char *const *paths) -> const char * {
+        for (int i = 0; paths[i]; i++) {
+            stream.clear();
+            stream.open(paths[i]);
+            if (stream.is_open())
+                return paths[i];
+            stream.close();
         }
-    } catch (const fs::filesystem_error& ex) {
-        SPDLOG_WARN("kgsl: {}", ex.what());
-        return;
-    } catch (const std::exception& ex) {
-        SPDLOG_WARN("kgsl: Error checking sys_path: {}", ex.what());
-        return;
+        return nullptr;
+    };
+
+    const char *freq_paths[] = {
+        "/sys/kernel/gpu/gpu_clock",
+        "/sys/class/kgsl/kgsl-3d0/gpuclk",
+        "/sys/class/kgsl/kgsl-3d0/cur_freq",
+        "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq",
+        "/sys/class/kgsl/kgsl-3d0/clock_mhz",
+        nullptr
+    };
+    const char *load_paths[] = {
+        "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+        "/sys/kernel/gpu/gpu_busy",
+        "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_load",
+        nullptr
+    };
+
+    bool any = false;
+    if (const char *path = open_first(gpu_clock_stream, freq_paths)) {
+        SPDLOG_DEBUG("kgsl: GPU freq path found: {}", path);
+        any = true;
+    }
+    if (const char *path = open_first(kgsl_streams["gpu_busy_percentage"], load_paths)) {
+        SPDLOG_DEBUG("kgsl: GPU load path found: {}", path);
+        any = true;
     }
 
-    try {
-        // 尝试多个 GPU 频率路径
-        const char* freq_paths[] = {
-            "/sys/kernel/gpu/gpu_clock",
-            "/sys/class/kgsl/kgsl-3d0/gpuclk",
-            "/sys/class/kgsl/kgsl-3d0/cur_freq",
-            "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq",
-            nullptr
-        };
-
-        for (int i = 0; freq_paths[i]; i++) {
-            try {
-                if (fs::exists(freq_paths[i])) {
-                    SPDLOG_DEBUG("kgsl: GPU freq path found: {}", freq_paths[i]);
-                    gpu_clock_stream.open(freq_paths[i]);
-                    if (gpu_clock_stream.is_open())
-                        break;
-                }
-            } catch (...) {
-                // 继续尝试下一个路径
-            }
-        }
-
-        // 如果上述路径都失败，尝试 clock_mhz
-        if (!gpu_clock_stream.is_open()) {
-            std::string clock_path = sys_path + "/clock_mhz";
-            try {
-                if (fs::exists(clock_path)) {
-                    SPDLOG_DEBUG("kgsl: {} found", clock_path);
-                    gpu_clock_stream.open(clock_path);
-                }
-            } catch (...) {
-                // 忽略错误
-            }
-        }
-
-        // 尝试多个 GPU 使用率路径
-        const char* load_paths[] = {
-            "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
-            "/sys/kernel/gpu/gpu_busy",
-            "/sys/class/kgsl/kgsl-3d0/devfreq/gpu_load",
-            nullptr
-        };
-
-        for (int i = 0; load_paths[i]; i++) {
-            try {
-                if (fs::exists(load_paths[i])) {
-                    SPDLOG_DEBUG("kgsl: GPU load path found: {}", load_paths[i]);
-                    kgsl_streams["gpu_busy_percentage"].open(load_paths[i]);
-                    if (kgsl_streams["gpu_busy_percentage"].is_open())
-                        break;
-                }
-            } catch (...) {
-                // 继续尝试下一个路径
-            }
-        }
-
-        // 尝试 gpubusy 文件（返回 "busy_time total_time"）
+    // gpubusy 返回 "busy_time total_time"；只有 percentage 那个文件没有时才需要。
+    if (!kgsl_streams["gpu_busy_percentage"].is_open()) {
         std::string gpubusy_path = sys_path + "/gpubusy";
-        try {
-            if (fs::exists(gpubusy_path)) {
-                SPDLOG_DEBUG("kgsl: gpubusy path found: {}", gpubusy_path);
-                kgsl_streams["gpubusy"].open(gpubusy_path);
-            }
-        } catch (...) {
-            // 忽略错误
+        kgsl_streams["gpubusy"].clear();
+        kgsl_streams["gpubusy"].open(gpubusy_path);
+        if (kgsl_streams["gpubusy"].is_open()) {
+            SPDLOG_DEBUG("kgsl: gpubusy path found: {}", gpubusy_path);
+            any = true;
         }
-
-        // 温度路径
-        std::string temp_path = sys_path + "/temp";
-        try {
-            if (fs::exists(temp_path)) {
-                SPDLOG_DEBUG("kgsl: {} found", temp_path);
-                kgsl_streams["temp"].open(temp_path);
-            }
-        } catch (...) {
-            // 忽略错误
-        }
-    } catch (const std::exception& ex) {
-        SPDLOG_WARN("kgsl: Error during initialization: {}", ex.what());
     }
+
+    std::string temp_path = sys_path + "/temp";
+    kgsl_streams["temp"].clear();
+    kgsl_streams["temp"].open(temp_path);
+    if (kgsl_streams["temp"].is_open()) {
+        SPDLOG_DEBUG("kgsl: temp path found: {}", temp_path);
+        any = true;
+    }
+
+    if (!any)
+        SPDLOG_DEBUG("kgsl: no readable sysfs node, stats disabled");
+    return any;
 }
 
 int GPU_fdinfo::get_kgsl_load() {

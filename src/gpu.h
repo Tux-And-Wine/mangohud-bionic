@@ -41,23 +41,25 @@ class GPU {
 
         GPU(
             std::string drm_node, uint32_t vendor_id, uint32_t device_id, const char* pci_dev,
-            std::string driver
+            std::string driver, bool collect_metrics = true
         )
             : drm_node(drm_node), pci_dev(pci_dev), vendor_id(vendor_id), device_id(device_id),
             driver(driver) {
-                if (vendor_id == 0x10de)
-                    nvidia = std::make_unique<NVIDIA>(pci_dev);
+                if (collect_metrics) {
+                    if (vendor_id == 0x10de)
+                        nvidia = std::make_unique<NVIDIA>(pci_dev);
 
-                if (vendor_id == 0x1002)
-                    amdgpu = std::make_unique<AMDGPU>(pci_dev, device_id, vendor_id);
+                    if (vendor_id == 0x1002)
+                        amdgpu = std::make_unique<AMDGPU>(pci_dev, device_id, vendor_id);
 
-                if (
-                    driver == "i915" || driver == "xe" ||
-                    driver == "panfrost" || driver == "panthor" ||
-                    driver == "msm_dpu" || driver == "msm_drm"
-                )
-                    fdinfo = std::make_unique<GPU_fdinfo>(driver, pci_dev, drm_node);
-        }
+                    if (
+                        driver == "i915" || driver == "xe" ||
+                        driver == "panfrost" || driver == "panthor" ||
+                        driver == "msm_dpu" || driver == "msm_drm"
+                    )
+                        fdinfo = std::make_unique<GPU_fdinfo>(driver, pci_dev, drm_node);
+                }
+            }
 
         gpu_metrics get_metrics() {
             if (nvidia)

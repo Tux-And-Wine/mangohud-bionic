@@ -13,6 +13,9 @@ namespace fs = ghc::filesystem;
 GPUS::GPUS(const overlay_params* early_params) {
     std::set<std::string> gpu_entries;
     auto params = early_params ? early_params : get_params().get();
+    /* MangoHud 自己的 HUD 不画、也没开日志时，GPU 指标没人用。
+     * 这时不建 GPU_fdinfo / Adreno 监控线程，避免每个图形进程都去探 KGSL sysfs。 */
+    const bool collect_metrics = !params->no_display || params->log_interval > 0;
 
     try {
         if (fs::exists("/sys/class/drm")) {
@@ -85,7 +88,7 @@ GPUS::GPUS(const overlay_params* early_params) {
         }
 
         std::shared_ptr<GPU> ptr =
-            std::make_shared<GPU>(node_name, vendor_id, device_id, pci_dev, driver);
+            std::make_shared<GPU>(node_name, vendor_id, device_id, pci_dev, driver, collect_metrics);
 
         if (params->gpu_list.size() == 1 && params->gpu_list[0] == idx++)
             ptr->is_active = true;
@@ -112,10 +115,12 @@ GPUS::GPUS(const overlay_params* early_params) {
     /* Adreno 的 KGSL 接口不是每台设备都有。只有 /sys/class/kgsl/kgsl-3d0 存在时
      * 才注入；否则普通 DRM 设备上会多出一个并不存在的 Adreno 条目。 */
     bool has_kgsl = false;
-    try {
-        has_kgsl = fs::exists("/sys/class/kgsl/kgsl-3d0");
-    } catch (const std::exception& ex) {
-        SPDLOG_DEBUG("Failed to check KGSL: {}", ex.what());
+    if (collect_metrics) {
+        try {
+            has_kgsl = fs::exists("/sys/class/kgsl/kgsl-3d0");
+        } catch (const std::exception& ex) {
+            SPDLOG_DEBUG("Failed to check KGSL: {}", ex.what());
+        }
     }
 
     // 注入 Adreno GPU（如果 drm 没有检测到骁龙 GPU）
@@ -130,8 +135,9 @@ GPUS::GPUS(const overlay_params* early_params) {
         }
 
         if (!already_added) {
-            auto adreno = std::make_shared<GPU>("Adreno", 0x5143, 0, "0000:00:00.0", "adreno");
-            adreno->adreno_monitor = true;
+            auto adreno = std::make_shared<GPU>("Adreno", 0x5143, 0, "0000:00:00.0", "adreno",
+                                                collect_metrics);
+            adreno->adreno_monitor = collect_metrics;
 
             if (total_active == 0) {
                 adreno->is_active = true;
@@ -141,15 +147,13 @@ GPUS::GPUS(const overlay_params* early_params) {
 
             // 启动后台线程监控 GPU 使用率
             // 使用持久文件流 + weak_ptr，避免频繁 open/close 和线程泄漏
-            std::thread([weak = std::weak_ptr<GPU>(adreno)](){
+            if (collect_metrics) std::thread([weak = std::weak_ptr<GPU>(adreno)](){
                 std::ifstream load_stream;
                 std::ifstream temp_stream;
                 std::ifstream freq_stream;
                 int thermal_zone = -1;
                 bool use_gpubusy = false;
                 bool initialized = false;
-                int retry_count = 0;
-                constexpr int max_retries = 5;
 
                 while (true) {
                     auto gpu = weak.lock();
@@ -204,25 +208,11 @@ GPUS::GPUS(const overlay_params* early_params) {
                                 break;
                         }
 
-                        // 所有路径都不可用 → 退避 3 秒后重试（A8xx 场景）
+                        // 所有路径都不可用 → 这台设备读不到 KGSL，直接退出，不反复试探
                         if (!load_stream.is_open() && !temp_stream.is_open() &&
                             !freq_stream.is_open() && thermal_zone < 0) {
-                            retry_count++;
-                            if (retry_count >= max_retries) {
-                                // 连续多次无法检测到，永久静默，退出监控线程
-                                SPDLOG_WARN("Adreno: KGSL sysfs 路径不可用，已达最大重试次数，停止监控");
-                                return;
-                            }
-                            SPDLOG_WARN("Adreno: KGSL sysfs 路径不可用，3 秒后重试（{}/{}）",
-                                        retry_count, max_retries);
-                            std::this_thread::sleep_for(std::chrono::seconds(3));
-                            load_stream.close();
-                            temp_stream.close();
-                            freq_stream.close();
-                            thermal_zone = -1;
-                            use_gpubusy = false;
-                            initialized = false;
-                            continue;
+                            SPDLOG_DEBUG("Adreno: KGSL sysfs not readable, monitoring disabled");
+                            return;
                         }
                     }
 
