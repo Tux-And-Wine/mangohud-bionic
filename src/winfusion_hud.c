@@ -3,12 +3,12 @@
  *
  * 这个文件不属于 MangoHud 的任何既有子系统：它不读 MangoHud 的配置、不改它的
  * 绘制路径、不参与它的黑名单。它只做三件事：
- *   ① 打开宿主给的 helper.shm 并 mmap；
+ *   ① 打开宿主给的 hud.shm 并 mmap；
  *   ② 自己按 present 间隔算帧时间；
  *   ③ 把 fps / 引擎 / 引擎版本「先清 VALID、写完置 VALID」地写进去。
  *
- * 布局以此为准，安卓侧 app/src/main/java/com/winfusion/feature/taskmanager/shm/
- * WfHelperShm.java 是它的 Java 版本，任何改动必须两边一起改。
+ * 布局以此为准，安卓侧 app/src/main/java/com/winfusion/feature/hud/shm/
+ * WfHudShm.java 是它的 Java 版本，任何改动必须两边一起改。
  */
 
 #include <errno.h>
@@ -24,19 +24,26 @@
 
 #include "winfusion_hud.h"
 
-/* ---- 与 wf_helper.h 的 HUD 块一致 ---- */
-#define WF_HELPER_SIZE      65536u
-#define WF_OFF_HUD          0x9000
+/* ---- 与 WfHudShm.java 一致 ---- */
+#define WF_HUD_MAGIC        0x32484657u  /* 'W''F''H''2' */
+#define WF_HUD_VERSION      1u
+#define WF_HUD_SIZE         4096u
 
-#define WF_HUD_TICK         0x04    /* u32 自增计数：宿主据它判断"还在写" */
-#define WF_HUD_FPS          0x08    /* f32 */
-#define WF_HUD_FRAMETIME    0x0C    /* f32，毫秒 */
-#define WF_HUD_ENGINE       0x10    /* u32，MangoHud EngineTypes */
-#define WF_HUD_ENGINE_VER   0x14    /* u32，major<<16|minor<<8|patch */
-#define WF_HUD_APP_VERSION  0x18    /* u32 */
-#define WF_HUD_PID          0x1C    /* u32 */
-#define WF_HUD_FLAGS        0x20    /* u32 */
-#define WF_HUD_GPU_NAME     0x24    /* 定长 48 字节，GPU 型号，0 结尾 */
+#define WF_OFF_MAGIC        0x00
+#define WF_OFF_VERSION      0x04
+#define WF_OFF_SIZE         0x08
+#define WF_OFF_HUD          0x40
+
+/* 以下偏移相对 HUD 块基址（文件基址 + WF_OFF_HUD） */
+#define WF_HUD_TICK         0x00    /* u32 自增计数：宿主据它判断"还在写" */
+#define WF_HUD_FPS          0x04    /* f32 */
+#define WF_HUD_FRAMETIME    0x08    /* f32，毫秒 */
+#define WF_HUD_ENGINE       0x0C    /* u32，MangoHud EngineTypes */
+#define WF_HUD_ENGINE_VER   0x10    /* u32，major<<16|minor<<8|patch */
+#define WF_HUD_APP_VERSION  0x14    /* u32 */
+#define WF_HUD_PID          0x18    /* u32 */
+#define WF_HUD_FLAGS        0x1C    /* u32 */
+#define WF_HUD_GPU_NAME     0x20    /* 定长 48 字节，GPU 型号，0 结尾 */
 #define WF_HUD_GPU_NAME_SIZE 48
 
 #define WF_HUD_FLAG_VALID   0x00000001u
@@ -94,16 +101,16 @@ void winfusion_hud_init( void )
     /* 文件长度不对就不要碰：布局对不上时写进去只会让宿主读到垃圾。 */
     {
         off_t size = lseek( fd, 0, SEEK_END );
-        if (size != WF_HELPER_SIZE)
+        if (size != WF_HUD_SIZE)
         {
             fprintf( stderr, "[wf-hud] bad shm size: %ld (want %u)\n",
-                     (long)size, WF_HELPER_SIZE );
+                     (long)size, WF_HUD_SIZE );
             close( fd );
             return;
         }
     }
 
-    hud_view = mmap( NULL, WF_HELPER_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
+    hud_view = mmap( NULL, WF_HUD_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
     close( fd );
 
     if (hud_view == MAP_FAILED)
@@ -113,10 +120,20 @@ void winfusion_hud_init( void )
         return;
     }
 
+    /* 头部由宿主写，布局或版本对不上就整块不碰，免得写进别的协议里。 */
+    if (*u32_at( WF_OFF_MAGIC ) != WF_HUD_MAGIC ||
+        *u32_at( WF_OFF_VERSION ) != WF_HUD_VERSION ||
+        *u32_at( WF_OFF_SIZE ) != WF_HUD_SIZE)
+    {
+        fprintf( stderr, "[wf-hud] bad shm header, node disabled\n" );
+        munmap( hud_view, WF_HUD_SIZE );
+        hud_view = NULL;
+        return;
+    }
+
     /* 关键：u32_at()/f32_at() 用的是 HUD 块内偏移，所以指针必须指向 HUD 块基址
      * （文件基址 + WF_OFF_HUD），而不是文件开头。不加上这个偏移，节点会把 fps 等
-     * 数据写进文件头 0x00~0x24，正好盖掉宿主的 MAGIC/SIZE/FLAGS，而 HUD 块永远是
-     * 全零 —— 宿主永远读不到 VALID。 */
+     * 数据写进文件头，正好盖掉宿主的 MAGIC/VERSION/SIZE。 */
     hud_view += WF_OFF_HUD;
 
     /* 不清零这一块。

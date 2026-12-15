@@ -7,10 +7,10 @@
  * 共享文件映射，交给容器外的安卓 App 去画。它不参与 MangoHud 的绘制、不读
  * MANGOHUD、不看 no_display、不碰黑名单 —— 那些都是 MangoHud 自己的事。
  *
- * 通道：复用 winfusionhelper.exe 用的那块 helper.shm。安卓侧宿主建文件、这里只
- * 打开，路径由 WINFUSION_HUD_SHM 环境变量给出（与 WINFUSION_NET_SHM 同一做法：
- * 容器里的 unix 侧没有 C: 盘符映射，只能拿宿主绝对路径）。变量名单独带 HUD，
- * 不占用 Wine 侧 helper 自己的命名。
+ * 通道：独立的 hud.shm（与 winfusionhelper.exe 的 helper.shm 无关）。安卓侧宿主
+ * 建文件、这里只打开，路径由 WINFUSION_HUD_SHM 环境变量给出（与 WINFUSION_NET_SHM
+ * 同一做法：容器里的 unix 侧没有 C: 盘符映射，只能拿宿主绝对路径）。文件头的
+ * MAGIC/VERSION/SIZE 校验不过就不写；布局以 src/winfusion_hud.c 为准。
  *
  * 开关：WINFUSION_HUD=1。按值判断，空串或 0 视为关（与 MANGOHUD=0 的语义
  * 对齐）；关着时节点连文件都不打开。
